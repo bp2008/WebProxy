@@ -12,12 +12,13 @@ namespace ReleaseArchiver
 		{
 			CreateRelease("net10.0", "WebProxy Linux", "WebProxyLinux.dll");
 			CreateRelease("net10.0-windows7.0", "WebProxy Windows", "WebProxy.dll");
+			CreateRelease("../../../WebProxyTunnelClient/bin/Release", "WebProxyTunnelClient", "WebProxyTunnelClient.exe", false);
 			Console.WriteLine();
 			Console.WriteLine("Press ENTER to exit.");
 			Console.ReadLine();
 		}
 
-		private static void CreateRelease(string folder, string name, string fileForVersioning)
+		private static void CreateRelease(string folder, string name, string fileForVersioning, bool requireAdminConsole = true)
 		{
 			string version = "";
 			try
@@ -36,11 +37,11 @@ namespace ReleaseArchiver
 					DirectoryInfo diReleaseSourceDir = new DirectoryInfo(releasePath);
 					FileInfo[] diReleaseSourceFiles = diReleaseSourceDir.GetFiles("*", SearchOption.AllDirectories);
 					string[] releaseSourceFilePaths = diReleaseSourceFiles.Select(fi => fi.FullName.Replace('\\', '/')).ToArray();
-					if (!releaseSourceFilePaths.Any(p => p.EndsWith("/www/index.html")))
+					if (requireAdminConsole && !releaseSourceFilePaths.Any(p => p.EndsWith("/www/index.html")))
 						throw new Exception(folder + "/www/index.html not found.");
-					if (!releaseSourceFilePaths.Any(p => Regex.IsMatch(p, "/www/assets/index-(.+)\\.js$")))
+					if (requireAdminConsole && !releaseSourceFilePaths.Any(p => Regex.IsMatch(p, "/www/assets/index-(.+)\\.js$")))
 						throw new Exception(folder + "/www/assets/index-*.js not found.");
-					if (!releaseSourceFilePaths.Any(p => Regex.IsMatch(p, "/www/assets/index-(.+)\\.css$")))
+					if (requireAdminConsole && !releaseSourceFilePaths.Any(p => Regex.IsMatch(p, "/www/assets/index-(.+)\\.css$")))
 						throw new Exception(folder + "/www/assets/index-*.css not found.");
 
 					Console.WriteLine("Creating " + zipName);
