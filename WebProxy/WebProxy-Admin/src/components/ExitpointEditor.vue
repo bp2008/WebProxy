@@ -19,14 +19,50 @@
 				<div class="exampleText" v-if="store.showHelp">Multiple hostnames? Use comma and/or space to separate: <span class="icode">example.com www.example.com</span>.</div>
 				<div class="exampleText" v-if="store.showHelp">Wildcards are available (<span class="icode">*.example.com</span>), but will prevent LetsEncrypt certificate creation unless you have DNS validation configured and enabled.</div>
 			</div>
+			<div class="comment" v-if="exitpoint.type === 'TunnelServer'">
+				This Exitpoint accepts connections from WebProxy Tunnel Clients.  Configure tunnel clients with an <span class="icode">https://</span> URL that reaches this Exitpoint's Host Binding through an Entrypoint (HTTPS is required).  Tunnels are configured in the Tunnels tab.
+			</div>
 			<template v-if="exitpoint.type === 'WebProxy'">
 				<div class="flexRow" title="Destination origin, e.g. http://example.com or https://example.com:8000">
-					<label>Destination Origin</label>
-					<input type="text" v-model="exitpoint.destinationOrigin" class="destinationOriginInput" autocomplete="off" />
-					<div class="comment" v-if="store.showHelp">Requests shall be proxied to this origin (scheme, host, optional port), e.g. <span class="icode">https://example.com:8000</span>.  If you include a request path, query string, etc, it will be accepted but ignored.</div>
+					<label>{{hasFailover ? 'Destination Origins' : 'Destination Origin'}}</label>
+					<div class="destinationList">
+						<div class="destinationItem">
+							<span class="destinationIndex" v-if="hasFailover">1.</span>
+							<input type="text" v-model="exitpoint.destinationOrigin" class="destinationOriginInput" placeholder="https://example.com:8000" autocomplete="off" />
+							<select v-model="exitpoint.destinationTunnel" v-if="showTunnelSelect" title="Connect to this destination directly, or through a tunnel.">
+								<option value="">Direct (no tunnel)</option>
+								<option v-for="t in store.tunnels" :key="t.uniqueId" :value="t.name">Via tunnel: {{t.name}}</option>
+								<option v-if="exitpoint.destinationTunnel && !tunnelExists(exitpoint.destinationTunnel)" :value="exitpoint.destinationTunnel">Via tunnel: {{exitpoint.destinationTunnel}} (missing)</option>
+							</select>
+							<template v-if="hasFailover">
+								<input type="button" value="&#9660;" title="Move down (lower priority)" @click="moveDestination(0, 1)" />
+								<input type="button" value="&#10005;" title="Remove this destination" @click="removeDestination(0)" />
+							</template>
+						</div>
+						<div class="destinationItem" v-for="(d, i) in exitpoint.failoverDestinations" :key="d.uniqueId">
+							<span class="destinationIndex">{{i + 2}}.</span>
+							<input type="text" v-model="d.origin" class="destinationOriginInput" placeholder="https://backup.example.com:8000" autocomplete="off" />
+							<select v-model="d.tunnel" v-if="showTunnelSelect" title="Connect to this destination directly, or through a tunnel.">
+								<option value="">Direct (no tunnel)</option>
+								<option v-for="t in store.tunnels" :key="t.uniqueId" :value="t.name">Via tunnel: {{t.name}}</option>
+								<option v-if="d.tunnel && !tunnelExists(d.tunnel)" :value="d.tunnel">Via tunnel: {{d.tunnel}} (missing)</option>
+							</select>
+							<input type="button" value="&#9650;" title="Move up (higher priority)" @click="moveDestination(i + 1, -1)" />
+							<input type="button" value="&#9660;" title="Move down (lower priority)" @click="moveDestination(i + 1, 1)" :disabled="i === exitpoint.failoverDestinations.length - 1" />
+							<input type="button" value="&#10005;" title="Remove this destination" @click="removeDestination(i + 1)" />
+						</div>
+						<div>
+							<input type="button" value="Add Failover Destination" @click="addDestination" />
+						</div>
+					</div>
+					<div class="comment" v-if="store.showHelp">
+						Requests shall be proxied to this origin (scheme, host, optional port), e.g. <span class="icode">https://example.com:8000</span>.  If you include a request path, query string, etc, it will be accepted but ignored.<br />
+						<b>Failover:</b> You may add more destinations, in order of priority.  WebProxy connects to the first destination that is available.  If a destination does not accept a connection within {{failoverTimeoutText}}, it is moved to the end of the list and the next destination is tried for the same request.  A moved destination is checked about once per minute, and is returned to its original position when it accepts a connection again.  Only connection failures cause failover; once a request has been sent to a destination, it is never resent to another.<br />
+						<template v-if="showTunnelSelect"><b>Tunnels:</b> When a destination uses a tunnel, the WebProxy Tunnel Client connects to the destination on WebProxy's behalf, so <span class="icode">http://127.0.0.1:8080</span> means port 8080 on the tunnel client's computer.  Configure tunnels in the Tunnels tab.</template>
+					</div>
 				</div>
 				<div class="flexRow" v-if="destinationOriginIsHttps">
-					<label><input type="checkbox" v-model="exitpoint.proxyAcceptAnyCertificate" /> Skip Certificate Validation for Destination Origin</label>
+					<label><input type="checkbox" v-model="exitpoint.proxyAcceptAnyCertificate" /> Skip Certificate Validation for Destination Origin{{hasFailover ? 's' : ''}}</label>
 				</div>
 				<div class="flexRow">
 					<label>Destination Host Header</label>
@@ -103,6 +139,7 @@
 	import UploadFileControl from '/src/components/UploadFileControl.vue';
 	import PrimaryContainer from '/src/components/PrimaryContainer.vue';
 
+	let destinationIdCounter = 1000000;
 	export default {
 		components: { MiddlewareSelector, PluginSelector, UploadFileControl, PrimaryContainer },
 		props: {
@@ -132,12 +169,79 @@
 			},
 			destinationOriginIsHttps()
 			{
-				return this.exitpoint && this.exitpoint.destinationOrigin && this.exitpoint.destinationOrigin.toLowerCase().indexOf("https:") === 0;
+				if (!this.exitpoint)
+					return false;
+				let isHttps = o => o && o.toLowerCase().indexOf("https:") === 0;
+				if (isHttps(this.exitpoint.destinationOrigin))
+					return true;
+				if (this.exitpoint.failoverDestinations)
+					for (let i = 0; i < this.exitpoint.failoverDestinations.length; i++)
+						if (isHttps(this.exitpoint.failoverDestinations[i].origin))
+							return true;
+				return false;
 			},
+			hasFailover()
+			{
+				return this.exitpoint.failoverDestinations && this.exitpoint.failoverDestinations.length > 0;
+			},
+			showTunnelSelect()
+			{
+				return (store.tunnels && store.tunnels.length > 0) || !!this.exitpoint.destinationTunnel || (this.exitpoint.failoverDestinations && this.exitpoint.failoverDestinations.some(d => d.tunnel));
+			},
+			failoverTimeoutText()
+			{
+				let t = Math.min(3, parseInt(this.exitpoint.connectTimeoutSec) || 10);
+				return t + " second" + (t === 1 ? "" : "s");
+			}
 
 		},
 		methods:
 		{
+			tunnelExists(name)
+			{
+				return store.tunnels && store.tunnels.some(t => t.name === name);
+			},
+			getDestinationList()
+			{
+				let list = [{ origin: this.exitpoint.destinationOrigin, tunnel: this.exitpoint.destinationTunnel }];
+				if (this.exitpoint.failoverDestinations)
+					list = list.concat(this.exitpoint.failoverDestinations);
+				return list;
+			},
+			setDestinationList(list)
+			{
+				this.exitpoint.destinationOrigin = list[0].origin;
+				this.exitpoint.destinationTunnel = list[0].tunnel || "";
+				let rest = [];
+				for (let i = 1; i < list.length; i++)
+					rest.push({ origin: list[i].origin, tunnel: list[i].tunnel || "", uniqueId: list[i].uniqueId || destinationIdCounter++ });
+				this.exitpoint.failoverDestinations = rest;
+			},
+			addDestination()
+			{
+				if (!this.exitpoint.failoverDestinations)
+					this.exitpoint.failoverDestinations = [];
+				this.exitpoint.failoverDestinations.push({ origin: "", tunnel: "", uniqueId: destinationIdCounter++ });
+			},
+			removeDestination(index)
+			{
+				let list = this.getDestinationList();
+				if (list.length <= 1)
+					return;
+				list.splice(index, 1);
+				this.setDestinationList(list);
+			},
+			moveDestination(index, direction)
+			{
+				let list = this.getDestinationList();
+				let other = index + direction;
+				if (other < 0 || other >= list.length)
+					return;
+				let tmp = list[index];
+				list[index] = list[other];
+				list[other] = tmp;
+				this.setDestinationList(list);
+			},
 			async uploadCertClicked(selectedFileBase64)
 			{
 				this.$emit('uploadCert', { exitpoint: this.exitpoint, certificateBase64: selectedFileBase64 });
@@ -150,4 +254,30 @@
 </script>
 
 <style scoped>
+	.destinationList
+	{
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		flex: 1 1 auto;
+	}
+
+	.destinationItem
+	{
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px;
+	}
+
+		.destinationItem .destinationOriginInput
+		{
+			flex: 1 1 250px;
+			min-width: 0;
+		}
+
+	.destinationIndex
+	{
+		min-width: 1.5em;
+	}
 </style>

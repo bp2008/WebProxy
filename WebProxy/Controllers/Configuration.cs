@@ -41,6 +41,7 @@ namespace WebProxy.Controllers
 			response.installedPlugins = PluginManager.GetInstalledPackages().ToArray();
 			response.pluginInstanceErrors = PluginManager.GetInstanceErrors();
 			response.proxyRoutes = s.proxyRoutes.ToArray();
+			response.tunnels = (s.tunnels ?? new List<TunnelConfig>()).ToArray();
 			response.allowRemotePluginFileManagement = SecureSettings.GetCurrent().AllowRemotePluginFileManagement;
 			response.errorTrackerSubmitUrl = s.errorTrackerSubmitUrl;
 			response.cloudflareApiToken = s.cloudflareApiToken;
@@ -76,6 +77,8 @@ namespace WebProxy.Controllers
 			s.middlewares = request.middlewares.ToList();
 			s.pluginInstances = request.pluginInstances != null ? request.pluginInstances.ToList() : new List<PluginInstance>();
 			s.proxyRoutes = request.proxyRoutes.ToList();
+			if (request.tunnels != null) // Null means the client does not know about tunnels; keep the existing tunnel configuration.
+				s.tunnels = request.tunnels.ToList();
 			s.errorTrackerSubmitUrl = request.errorTrackerSubmitUrl;
 			s.cloudflareApiToken = request.cloudflareApiToken;
 			s.verboseWebServerLogs = request.verboseWebServerLogs;
@@ -121,6 +124,14 @@ namespace WebProxy.Controllers
 				}
 			}
 			return ApiError("Unable to find an acceptable Entrypoint that is routed to the chosen Exitpoint.");
+		}
+		/// <summary>
+		/// Generates a new tunnel key pair.  The public key should be stored in the tunnel configuration.  The secret key is shown to the administrator once, to be entered into the WebProxy Tunnel Client, and is not stored by WebProxy.
+		/// </summary>
+		public Task<ActionResult> GenerateTunnelKey()
+		{
+			Tunnel.TunnelManager.GenerateKey(out string publicKey, out string secretKey);
+			return Task.FromResult<ActionResult>(ApiSuccessNoAutocomplete(new GenerateTunnelKeyResponse() { publicKey = publicKey, secretKey = secretKey }));
 		}
 		[RequiresHttpMethod("GET")]
 		public Task<ActionResult> GetRaw()
@@ -332,7 +343,7 @@ namespace WebProxy.Controllers
 							exitpoint.certificatePath = "%CertsBaseDir%/" + exitpoint.certificatePath.Substring(CertMgr.CertsBaseDir.Length);
 						}
 					}
-					string settingsJson = JsonConvert.SerializeObject(settings, Formatting.Indented);
+					string settingsJson = Settings.SerializeForFile(settings, Formatting.Indented);
 					zipArchive.CreateEntryFromByteArray("Settings.json", ByteUtil.Utf8NoBOM.GetBytes(settingsJson), CompressionLevel.SmallestSize);
 
 					// Write Cert Renewal Dates
@@ -562,6 +573,8 @@ namespace WebProxy.Controllers
 		/// </summary>
 		public bool allowRemotePluginFileManagement;
 		public ProxyRoute[] proxyRoutes;
+		public TunnelConfig[] tunnels;
+		public string latestTunnelClientVersion = Tunnel.TunnelManager.LatestClientVersion;
 		public string[] exitpointTypes = Enum.GetNames(typeof(ExitpointType));
 		public string[] middlewareTypes = Enum.GetNames(typeof(MiddlewareType));
 		public string[] proxyHeaderBehaviorOptions = Enum.GetNames(typeof(BPUtil.SimpleHttp.Client.ProxyHeaderBehavior));
@@ -613,6 +626,15 @@ namespace WebProxy.Controllers
 		public Middleware[] middlewares;
 		public PluginInstance[] pluginInstances;
 		public ProxyRoute[] proxyRoutes;
+		public TunnelConfig[] tunnels;
+	}
+	public class GenerateTunnelKeyResponse : ApiResponseBase
+	{
+		public string publicKey;
+		public string secretKey;
+		public GenerateTunnelKeyResponse() : base(true, null)
+		{
+		}
 	}
 	public class ForceRenewRequest
 	{

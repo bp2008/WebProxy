@@ -1,7 +1,7 @@
 ﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
-# Visual Studio Version 17
-VisualStudioVersion = 17.2.32616.157
+# Visual Studio Version 18
+VisualStudioVersion = 18.10.12224.181 stable
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "WebProxy", "WebProxy\WebProxy.csproj", "{910A05A8-3EB9-48C7-9D97-4B06EC3F619C}"
 EndProject
@@ -12,6 +12,8 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WebProxy.Plugins", "WebProxy.Plugins\WebProxy.Plugins.csproj", "{116BDCB7-5403-4089-92DC-47A5CA6C4101}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WebProxy.ExamplePlugin", "WebProxy.ExamplePlugin\WebProxy.ExamplePlugin.csproj", "{8EBFA18D-5644-4BBB-9D48-1438933F8E39}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WebProxyTunnelClient", "WebProxyTunnelClient\WebProxyTunnelClient.csproj", "{993ED6C7-FE0E-4C62-BC67-B1BE804B5B5B}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -83,6 +85,18 @@ Global
 		{8EBFA18D-5644-4BBB-9D48-1438933F8E39}.Release|x64.Build.0 = Release|Any CPU
 		{8EBFA18D-5644-4BBB-9D48-1438933F8E39}.Release|x86.ActiveCfg = Release|Any CPU
 		{8EBFA18D-5644-4BBB-9D48-1438933F8E39}.Release|x86.Build.0 = Release|Any CPU
+		{993ED6C7-FE0E-4C62-BC67-B1BE804B5B5B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{993ED6C7-FE0E-4C62-BC67-B1BE804B5B5B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{993ED6C7-FE0E-4C62-BC67-B1BE804B5B5B}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{993ED6C7-FE0E-4C62-BC67-B1BE804B5B5B}.Debug|x64.Build.0 = Debug|Any CPU
+		{993ED6C7-FE0E-4C62-BC67-B1BE804B5B5B}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{993ED6C7-FE0E-4C62-BC67-B1BE804B5B5B}.Debug|x86.Build.0 = Debug|Any CPU
+		{993ED6C7-FE0E-4C62-BC67-B1BE804B5B5B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{993ED6C7-FE0E-4C62-BC67-B1BE804B5B5B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{993ED6C7-FE0E-4C62-BC67-B1BE804B5B5B}.Release|x64.ActiveCfg = Release|Any CPU
+		{993ED6C7-FE0E-4C62-BC67-B1BE804B5B5B}.Release|x64.Build.0 = Release|Any CPU
+		{993ED6C7-FE0E-4C62-BC67-B1BE804B5B5B}.Release|x86.ActiveCfg = Release|Any CPU
+		{993ED6C7-FE0E-4C62-BC67-B1BE804B5B5B}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

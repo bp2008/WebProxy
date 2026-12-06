@@ -110,6 +110,8 @@ namespace WebProxy.Controllers
 					activeConnections = Context.Server.GetActiveHttpProcessors()
 						.Select(p => p.GetSummary())
 						.ToArray(),
+					tunnels = Tunnel.TunnelManager.GetStatus(),
+					failover = Failover.DestinationFailover.GetStatus(WebProxyService.MakeLocalSettingsReference()),
 				});
 				if (json != lastJson)
 					socket.Send(json);

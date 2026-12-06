@@ -123,6 +123,16 @@
 					<button @click="addExitpoint()">Add New Exitpoint</button>
 				</div>
 			</div>
+			<div v-show="selectedTab.Name === 'All' || selectedTab.Name === 'Tunnels'">
+				<h2>Tunnels <ExpandCollapseButtons title="Tunnel" /></h2>
+				<p v-if="store.showHelp">A Tunnel lets WebProxy reach software on another computer or network without opening any inbound ports there.  The WebProxy Tunnel Client (a Windows service) runs on that computer and makes outbound HTTPS connections to an Exitpoint of type <span class="icode">TunnelServer</span>.  WebProxy then uses those connections to reach destinations which are configured to use the tunnel.</p>
+				<draggable v-model="store.tunnels" handle=".dragHandle">
+					<TunnelEditor v-for="tunnel in store.tunnels" :key="tunnel.uniqueId" :tunnel="tunnel" @delete="deleteTunnel(tunnel)" />
+				</draggable>
+				<div class="buttonBar">
+					<button @click="addTunnel()">Add New Tunnel</button>
+				</div>
+			</div>
 			<div v-show="selectedTab.Name === 'All' || selectedTab.Name === 'Middlewares'">
 				<h2>Middlewares <ExpandCollapseButtons title="Middleware" /></h2>
 				<p v-if="store.showHelp">A Middleware is a module which applies additional logic to Entrypoints or Exitpoints.  A Middleware is typically used for access control or to manipulate default WebProxy behavior in some way, such as by adding an HTTP header to all responses.</p>
@@ -204,6 +214,7 @@
 	import ExitpointEditor from './components/ExitpointEditor.vue';
 	import MiddlewareEditor from './components/MiddlewareEditor.vue';
 	import PluginInstanceEditor from './components/PluginInstanceEditor.vue';
+	import TunnelEditor from './components/TunnelEditor.vue';
 	import ProxyRouteEditor from './components/ProxyRouteEditor.vue';
 	import HostedUrlSummary from './components/HostedUrlSummary.vue';
 	import ServerStatus from './components/ServerStatus.vue';
@@ -217,7 +228,7 @@
 	import { VueDraggableNext } from 'vue-draggable-next';
 
 	export default {
-		components: { EntrypointEditor, ExitpointEditor, MiddlewareEditor, PluginInstanceEditor, ProxyRouteEditor, HostedUrlSummary, PasswordInput, LogReader, Loading, draggable: VueDraggableNext, UploadFileControl, ServerStatus, ExpandCollapseButtons },
+		components: { EntrypointEditor, ExitpointEditor, MiddlewareEditor, PluginInstanceEditor, TunnelEditor, ProxyRouteEditor, HostedUrlSummary, PasswordInput, LogReader, Loading, draggable: VueDraggableNext, UploadFileControl, ServerStatus, ExpandCollapseButtons },
 		data()
 		{
 			return {
@@ -232,6 +243,7 @@
 					{ Name: "Settings", scrollTop: true },
 					{ Name: "Entrypoints", scrollTop: true },
 					{ Name: "Exitpoints", scrollTop: true },
+					{ Name: "Tunnels", scrollTop: true },
 					{ Name: "Middlewares", scrollTop: true },
 					{ Name: "Plugins", scrollTop: true },
 					{ Name: "Routes", scrollTop: true },
@@ -278,7 +290,8 @@
 					exitpoints: store.exitpoints,
 					middlewares: store.middlewares,
 					pluginInstances: store.pluginInstances,
-					proxyRoutes: store.proxyRoutes
+					proxyRoutes: store.proxyRoutes,
+					tunnels: store.tunnels
 				});
 			},
 			configurationChanged()
@@ -338,7 +351,8 @@
 						exitpoints: store.exitpoints,
 						middlewares: store.middlewares,
 						pluginInstances: store.pluginInstances,
-						proxyRoutes: store.proxyRoutes
+						proxyRoutes: store.proxyRoutes,
+						tunnels: store.tunnels
 					});
 
 					this.consumeConfigurationResponse(response);
@@ -414,6 +428,13 @@
 						this.memoryMaxCurrentValue = "None";
 				}
 
+				if (!response.tunnels)
+					response.tunnels = [];
+				for (let i = 0; i < response.tunnels.length; i++)
+					FixTunnel(response.tunnels[i]);
+				store.tunnels = response.tunnels;
+				store.latestTunnelClientVersion = response.latestTunnelClientVersion;
+
 				for (let i = 0; i < response.entrypoints.length; i++)
 					FixEntrypoint(response.entrypoints[i]);
 
@@ -458,6 +479,22 @@
 			addPluginInstance()
 			{
 				store.pluginInstances.push(FixPluginInstance({}));
+			},
+			addTunnel()
+			{
+				let name = "Tunnel";
+				for (let n = 2; store.tunnels.some(t => t.name === name); n++)
+					name = "Tunnel " + n;
+				store.tunnels.push(FixTunnel({ name: name }));
+			},
+			deleteTunnel(tunnel)
+			{
+				let users = store.exitpoints.filter(e => e.destinationTunnel === tunnel.name || (e.failoverDestinations && e.failoverDestinations.some(d => d.tunnel === tunnel.name)));
+				let msg = "You are about to delete Tunnel: " + tunnel.name;
+				if (users.length)
+					msg += "\n\nIt is used by these Exitpoints, which must be changed before the settings can be saved:\n" + users.map(e => e.name).join("\n");
+				if (confirm(msg))
+					DeleteFromArray(tunnel, store.tunnels);
 			},
 			addProxyRoute()
 			{
@@ -892,6 +929,30 @@
 			o.connectTimeoutSec = 10;
 		if (!o.networkTimeoutSec)
 			o.networkTimeoutSec = 15;
+		if (!o.destinationTunnel)
+			o.destinationTunnel = "";
+		if (!o.failoverDestinations)
+			o.failoverDestinations = [];
+		for (let i = 0; i < o.failoverDestinations.length; i++)
+		{
+			let d = o.failoverDestinations[i];
+			if (!d.origin)
+				d.origin = "";
+			if (!d.tunnel)
+				d.tunnel = "";
+			d.uniqueId = idCounter++;
+		}
+		o.uniqueId = idCounter++;
+		return o;
+	}
+	function FixTunnel(o)
+	{
+		if (!o.name)
+			o.name = "";
+		if (!o.publicKey)
+			o.publicKey = "";
+		if (!o.connectionCount)
+			o.connectionCount = 2;
 		o.uniqueId = idCounter++;
 		return o;
 	}

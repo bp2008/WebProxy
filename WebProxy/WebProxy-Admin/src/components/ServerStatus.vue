@@ -1,6 +1,107 @@
 ﻿<template>
 	<div>
 		<div class="connection-status" :class="{connected: isConnected}" :title="isConnected?'Connected and streaming server status.':'Not connected. Attempting to reconnect.'"></div>
+		<template v-if="data.tunnels && data.tunnels.tunnels && data.tunnels.tunnels.length">
+			<h3>Tunnels</h3>
+			<table class="statusTable">
+				<thead>
+					<tr>
+						<th>Tunnel</th>
+						<th>Status</th>
+						<th>Tunnel Client</th>
+						<th>Last Connected</th>
+						<th>Throughput</th>
+						<th>Total Transferred</th>
+						<th>Active Streams</th>
+					</tr>
+				</thead>
+				<tbody>
+					<tr v-for="t in data.tunnels.tunnels" :key="t.name">
+						<td>{{t.name}}</td>
+						<td>
+							<span v-if="!t.hasKey" class="statusBad">No key configured</span>
+							<span v-else-if="t.connected" class="statusGood">Connected ({{t.connectionCount}}/{{t.desiredConnectionCount}})</span>
+							<span v-else class="statusBad">Not connected</span>
+							<div v-if="t.updateRequiredVersion" class="statusBad">Client update required: v{{t.updateRequiredVersion}}+</div>
+							<div v-else-if="t.updateAvailableVersion" class="statusWarn">Client update available: v{{t.updateAvailableVersion}}</div>
+							<div v-if="t.lastRejectionCode" class="statusWarn" :title="t.lastRejectionMessage">Last rejected {{formatDate(t.lastRejectionTime)}}: {{t.lastRejectionCode}}</div>
+						</td>
+						<td>
+							<template v-if="t.clientVersion">
+								{{t.machineName}}<br />
+								{{t.remoteIp}}<br />
+								Version {{t.clientVersion}}
+							</template>
+							<template v-else>Never seen</template>
+						</td>
+						<td>
+							<template v-if="t.connected">Since {{formatDate(t.connectedSince)}}</template>
+							<template v-else>{{formatDate(t.lastConnected)}}</template>
+						</td>
+						<td>
+							&#8595;{{Util.formatBytes2(t.bytesPerSecondToClient)}}/s<br />
+							&#8593;{{Util.formatBytes2(t.bytesPerSecondFromClient)}}/s
+						</td>
+						<td>
+							&#8595;{{Util.formatBytes2(t.bytesToClient)}}<br />
+							&#8593;{{Util.formatBytes2(t.bytesFromClient)}}
+						</td>
+						<td>{{t.activeStreams}}</td>
+					</tr>
+				</tbody>
+			</table>
+			<div class="tableNote">&#8595; = sent to the tunnel client (requests), &#8593; = received from the tunnel client (responses).  Totals reset when WebProxy restarts.</div>
+			<template v-if="data.tunnels.unknownClients && data.tunnels.unknownClients.length">
+				<h4>Tunnel clients with unrecognized keys (last hour)</h4>
+				<table class="statusTable">
+					<thead>
+						<tr>
+							<th>Time</th>
+							<th>IP Address</th>
+							<th>Machine</th>
+							<th>Version</th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr v-for="u in data.tunnels.unknownClients" :key="u.ip + u.publicKey">
+							<td>{{formatDate(u.time)}}</td>
+							<td>{{u.ip}}</td>
+							<td>{{u.machineName}}</td>
+							<td>{{u.clientVersion}}</td>
+						</tr>
+					</tbody>
+				</table>
+			</template>
+		</template>
+		<template v-if="data.failover && data.failover.length">
+			<h3>Failover Destinations</h3>
+			<table class="statusTable">
+				<thead>
+					<tr>
+						<th>Exitpoint</th>
+						<th>Destination</th>
+						<th>State</th>
+						<th>Current Order</th>
+						<th>Last Error</th>
+					</tr>
+				</thead>
+				<tbody>
+					<template v-for="e in data.failover" :key="e.exitpointName">
+						<tr v-for="(d, i) in e.destinations" :key="e.exitpointName + '_' + i">
+							<td v-if="i === 0" :rowspan="e.destinations.length">{{e.exitpointName}}</td>
+							<td>{{d.configuredPriority}}. {{d.origin}}<template v-if="d.tunnel"><br />via tunnel "{{d.tunnel}}"</template></td>
+							<td>
+								<span v-if="d.demoted" class="statusBad" :title="'Last health check: ' + formatDate(d.lastHealthCheck)">Demoted since {{formatDate(d.demotedAt)}}</span>
+								<span v-else class="statusGood">OK</span>
+							</td>
+							<td>{{d.currentPriority}}</td>
+							<td><template v-if="d.lastError">{{formatDate(d.lastFailure)}}: {{d.lastError}}</template></td>
+						</tr>
+					</template>
+				</tbody>
+			</table>
+		</template>
+		<h3 v-if="(data.tunnels && data.tunnels.tunnels && data.tunnels.tunnels.length) || (data.failover && data.failover.length)">Server</h3>
 		<table class="serverStatusTable">
 			<thead>
 				<tr>
@@ -234,6 +335,15 @@
 		},
 		methods:
 		{
+			formatDate(str)
+			{
+				if (!str)
+					return "Never";
+				let d = new Date(str);
+				if (isNaN(d.getTime()))
+					return str;
+				return d.toLocaleString();
+			},
 			connect()
 			{
 				if (this.isUnloading)
@@ -423,6 +533,45 @@
 				font-family: consolas, monospace;
 				white-space: pre-wrap;
 			}
+
+	.statusTable
+	{
+		border-collapse: collapse;
+		margin-bottom: 6px;
+	}
+
+		.statusTable th,
+		.statusTable td
+		{
+			border: 1px solid currentColor;
+			padding: 2px 6px;
+			vertical-align: top;
+			text-align: left;
+		}
+
+	.statusGood
+	{
+		color: #22AA22;
+		font-weight: bold;
+	}
+
+	.statusBad
+	{
+		color: #DD3333;
+		font-weight: bold;
+	}
+
+	.statusWarn
+	{
+		color: #CC8800;
+	}
+
+	.tableNote
+	{
+		font-size: 0.85em;
+		opacity: 0.8;
+		margin-bottom: 1em;
+	}
 
 	.connection-status
 	{

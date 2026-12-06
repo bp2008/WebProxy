@@ -111,12 +111,24 @@
 				let destination = { href: "", label: "unknown" };
 				if (exitpoint.type === "AdminConsole")
 					destination.label = "Admin Console";
+				else if (exitpoint.type === "TunnelServer")
+					destination.label = "Tunnel Server (for WebProxy Tunnel Clients)";
 				else if (exitpoint.type === "WebProxy")
 				{
 					destination.label = "";
-					destination.href = exitpoint.destinationOrigin;
+					let labels = [];
+					if (exitpoint.destinationTunnel)
+					{
+						// The origin is resolved on the tunnel client's computer, so a link would not be meaningful.
+						labels.push(exitpoint.destinationOrigin + " via tunnel \"" + exitpoint.destinationTunnel + "\"");
+					}
+					else
+						destination.href = exitpoint.destinationOrigin;
+					if (exitpoint.failoverDestinations && exitpoint.failoverDestinations.length)
+						labels.push("[+" + exitpoint.failoverDestinations.length + " failover destination" + (exitpoint.failoverDestinations.length === 1 ? "" : "s") + "]");
 					if (exitpoint.destinationHostHeader)
-						destination.label = "[Override Host: " + exitpoint.destinationHostHeader + "]";
+						labels.push("[Override Host: " + exitpoint.destinationHostHeader + "]");
+					destination.label = labels.join(" ");
 				}
 				return destination;
 			},

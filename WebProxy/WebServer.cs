@@ -14,6 +14,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using WebProxy.Controllers;
+using WebProxy.Failover;
+using WebProxy.Tunnel;
 using WebProxy.LetsEncrypt;
 using WebProxy.Plugins;
 
@@ -291,7 +293,6 @@ namespace WebProxy
 					string destinationHostHeader = pluginContext != null ? pluginContext.DestinationHostHeader : myExitpoint.destinationHostHeader;
 
 					ProxyOptions options = new ProxyOptions();
-					options.connectTimeoutMs = myExitpoint.connectTimeoutSec * 1000;
 					options.networkTimeoutMs = myExitpoint.networkTimeoutSec * 1000;
 					options.bet = bet;
 					options.host = destinationHostHeader;
@@ -330,10 +331,56 @@ namespace WebProxy
 					if (pluginContext?.ResponseHeadersHooks != null)
 						WirePluginResponseHooks(options, pluginContext);
 
+					// Determine which destination(s) to try, in order.
+					ExitpointDestination[] destinations;
+					bool pluginChangedOrigin = pluginContext?.DestinationUri != null && !IsSameOrigin(pluginContext.DestinationUri, defaultDestinationUri);
+					if (pluginChangedOrigin)
+					{
+						// A plugin chose a different destination origin.  Proxy directly to it, without failover or tunneling.
+						destinations = new ExitpointDestination[] { new ExitpointDestination() { origin = destinationUri.GetLeftPart(UriPartial.Authority) } };
+					}
+					else
+						destinations = DestinationFailover.GetOrderedDestinations(myExitpoint);
+					bool failoverEnabled = destinations.Length > 1;
+					options.connectTimeoutMs = DestinationFailover.GetConnectTimeoutMs(myExitpoint, destinations.Length);
+					// With failover, connection failures must be thrown to us so we can try the next destination.  Without failover, BPUtil responds "504 Gateway Timeout" as it always has.
+					options.allowGatewayTimeoutResponse = !failoverEnabled;
+
 					bet.Start("Calling p.ProxyToAsync");
 					try
 					{
-						await p.ProxyToAsync(destinationUri.ToString(), options).ConfigureAwait(false);
+						for (int i = 0; i < destinations.Length; i++)
+						{
+							ExitpointDestination destination = destinations[i];
+							Uri attemptUri = pluginChangedOrigin ? destinationUri : ReplaceOrigin(destinationUri, destination.origin);
+							ConfigureTransport(options, destination);
+							try
+							{
+								await p.ProxyToAsync(attemptUri.ToString(), options).ConfigureAwait(false);
+								if (failoverEnabled && !cancellationToken.IsCancellationRequested)
+									DestinationFailover.ReportSuccess(myExitpoint, destination);
+								break;
+							}
+							catch (ProxyConnectFailedException ex) when (failoverEnabled && !p.Response.ResponseHeaderWritten && !cancellationToken.IsCancellationRequested)
+							{
+								// The connection could not be established, so the request was not sent.  It is safe to try the next destination.
+								DestinationFailover.ReportFailure(myExitpoint, destination, ex.FlattenMessages());
+								options.log.AppendLine("Failover: destination " + destination + " failed: " + ex.FlattenMessages());
+								if (i == destinations.Length - 1)
+								{
+									p.Response.Simple("504 Gateway Timeout");
+									if (settings.verboseWebServerLogs)
+										Logger.Info("Failover: all " + destinations.Length + " destinations failed for " + p.Request.HttpMethod + " " + p.Request.Url);
+								}
+							}
+							catch (TimeoutException) when (failoverEnabled && !p.Response.ResponseHeaderWritten)
+							{
+								// The connection was established but the destination did not respond in time.  The request may have been processed, so it must not be sent to another destination.
+								DestinationFailover.ReportSuccess(myExitpoint, destination);
+								p.Response.Simple("504 Gateway Timeout");
+								break;
+							}
+						}
 						bet.Stop();
 						if (settings.verboseWebServerLogs)
 							Logger.Info("Proxy Completed: " + p.Request.HttpMethod + " " + p.Request.Url + "\r\n\r\n" + options.log.ToString() + "\r\n");
@@ -345,6 +392,11 @@ namespace WebProxy
 							Logger.Info("Proxy Completed With Error: " + p.Request.HttpMethod + " " + p.Request.Url + "\r\n\r\n" + options.log.ToString() + "\r\n");
 						ex.Rethrow();
 					}
+				}
+				else if (myExitpoint.type == ExitpointType.TunnelServer)
+				{
+					bet.Start("Tunnel Server");
+					await TunnelManager.HandleTunnelRequestAsync(p, cancellationToken).ConfigureAwait(false);
 				}
 				else
 				{
@@ -360,6 +412,46 @@ namespace WebProxy
 			return;
 		}
 
+		/// <summary>
+		/// Returns true if the two URIs have the same scheme, host, and port.
+		/// </summary>
+		private static bool IsSameOrigin(Uri a, Uri b)
+		{
+			if (a == null || b == null)
+				return a == b;
+			return a.Scheme.IEquals(b.Scheme) && a.DnsSafeHost.IEquals(b.DnsSafeHost) && a.Port == b.Port;
+		}
+		/// <summary>
+		/// Returns a copy of <paramref name="uri"/> with the scheme, host, and port replaced by those of <paramref name="origin"/>.
+		/// </summary>
+		private static Uri ReplaceOrigin(Uri uri, string origin)
+		{
+			Uri o = new Uri(origin);
+			UriBuilder builder = new UriBuilder(uri);
+			builder.Scheme = o.Scheme;
+			builder.Host = o.DnsSafeHost;
+			builder.Port = o.Port;
+			return builder.Uri;
+		}
+		/// <summary>
+		/// Configures the ProxyOptions to connect to the destination directly or through a tunnel.
+		/// </summary>
+		private static void ConfigureTransport(ProxyOptions options, ExitpointDestination destination)
+		{
+			if (string.IsNullOrWhiteSpace(destination.tunnel))
+			{
+				options.CustomConnectAsync = null;
+				options.connectionPoolKey = null;
+			}
+			else
+			{
+				string tunnelName = destination.tunnel.Trim();
+				int timeoutMs = options.connectTimeoutMs;
+				options.CustomConnectAsync = (uri, ct) => TunnelManager.OpenStreamAsync(tunnelName, uri.DnsSafeHost, uri.Port, timeoutMs, ct);
+				// Pooled connections must not be shared between different transports to the same origin.
+				options.connectionPoolKey = "tunnel:" + tunnelName.ToLowerInvariant();
+			}
+		}
 		/// <summary>
 		/// Wires the response headers hooks (and response body filters) which plugins registered during OnRequestAsync into the ProxyOptions for this request.
 		/// </summary>

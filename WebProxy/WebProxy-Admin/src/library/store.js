@@ -20,6 +20,8 @@ const store = reactive({
 	pluginInstanceErrors: {},
 	allowRemotePluginFileManagement: false,
 	proxyRoutes: [],
+	tunnels: [],
+	latestTunnelClientVersion: "",
 	acmeAccountEmail: "",
 	errorTrackerSubmitUrl: "",
 	cloudflareApiToken: "",
@@ -137,6 +139,8 @@ watch(() => store.expansionState, () =>
 			validKeys["Middleware_" + store.middlewares[i].Id] = true;
 		for (let i = 0; i < store.pluginInstances.length; i++)
 			validKeys["Plugin Instance_" + store.pluginInstances[i].Id] = true;
+		for (let i = 0; i < store.tunnels.length; i++)
+			validKeys["Tunnel_" + store.tunnels[i].name] = true;
 
 		for (let key in store.expansionState)
 		{

@@ -141,6 +141,7 @@ namespace WebProxy
 			webServer = new WebServer();
 			ActivateSettingsChanges(MakeLocalSettingsReference());
 			LetsEncrypt.CertRenewalThread.Start();
+			Failover.DestinationFailover.Start();
 		}
 
 		protected void DoStop()
@@ -148,8 +149,10 @@ namespace WebProxy
 			BasicErrorTracker.GenericInfo(Globals.AssemblyName + " " + Globals.AssemblyVersion + " Shutting Down");
 			Logger.Info(Globals.AssemblyName + " " + Globals.AssemblyVersion + " Shutting Down");
 			abort = true;
+			Tunnel.TunnelManager.Shutdown();
 			webServer.Stop();
 			LetsEncrypt.CertRenewalThread.Stop();
+			Failover.DestinationFailover.Stop();
 		}
 
 		/// <summary>
@@ -230,7 +233,7 @@ namespace WebProxy
 			Directory.CreateDirectory(settingsBackupDir);
 			string settingsBackupPath = Path.Combine(settingsBackupDir, "SettingsBackup.zip");
 			string backupJsonFilename = "Settings-" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss_fff") + ".json";
-			string json = JsonConvert.SerializeObject(newSettings);
+			string json = Settings.SerializeForFile(newSettings, Formatting.None);
 			byte[] fileBody = ByteUtil.Utf8NoBOM.GetBytes(json);
 			try
 			{
@@ -257,6 +260,24 @@ namespace WebProxy
 			{
 				webServer.EnableLogging(s.verboseWebServerLogs);
 				webServer.MaxConnections = s.serverMaxConnectionCount;
+			}
+
+			try
+			{
+				Tunnel.TunnelManager.OnSettingsChanged(s);
+			}
+			catch (Exception ex)
+			{
+				ReportError(ex, "Failed to apply tunnel settings changes.");
+			}
+
+			try
+			{
+				Failover.DestinationFailover.OnSettingsChanged(s);
+			}
+			catch (Exception ex)
+			{
+				ReportError(ex, "Failed to apply failover settings changes.");
 			}
 
 			try
@@ -398,6 +419,18 @@ namespace WebProxy
 				TaskHelper.RunAsyncCodeSafely(() => WebProxyService.SaveNewSettings(s));
 		}
 		/// <summary>
+		/// Validates a reference to a tunnel by name, returning the normalized tunnel name (or null if no tunnel is referenced).  Throws if the tunnel does not exist.
+		/// </summary>
+		private static string ValidateTunnelReference(Settings s, Exitpoint exitpoint, string tunnelName)
+		{
+			if (string.IsNullOrWhiteSpace(tunnelName))
+				return null;
+			TunnelConfig tunnel = s.tunnels.FirstOrDefault(t => t.name.IEquals(tunnelName.Trim()));
+			if (tunnel == null)
+				throw new Exception("Exitpoint \"" + exitpoint.name + "\" refers to tunnel \"" + tunnelName + "\" which does not exist.");
+			return tunnel.name;
+		}
+		/// <summary>
 		/// Validate the settings file and repair simple problems.  Throw an exception if anything is invalid that can't be cleanly repaired automatically.  Because this can modify the settings, this should never be passed the static settings instance, and should only be called just prior to saving the settings.  This method is automatically called by <see cref="SaveNewSettings"/>.
 		/// </summary>
 		/// <param name="s">Settings instance containing settings that need to be validated.</param>
@@ -419,8 +452,48 @@ namespace WebProxy
 				s.pluginInstances = new List<PluginInstance>();
 			if (s.proxyRoutes == null)
 				s.proxyRoutes = new List<ProxyRoute>();
+			if (s.tunnels == null)
+				s.tunnels = new List<TunnelConfig>();
 
 			HashSet<string> nameUniqueness = new HashSet<string>();
+
+			// Validate Tunnels
+			HashSet<string> publicKeyUniqueness = new HashSet<string>();
+			foreach (TunnelConfig tunnel in s.tunnels)
+			{
+				if (tunnel == null)
+					throw new Exception("Tunnel is null.");
+
+				if (string.IsNullOrWhiteSpace(tunnel.name))
+					throw new Exception("Tunnel index " + s.tunnels.IndexOf(tunnel) + " does not have a name.");
+
+				tunnel.name = tunnel.name.Trim();
+				if (nameUniqueness.Contains(tunnel.name.ToLower()))
+					throw new Exception("Tunnel names are not unique. Duplicate name: \"" + tunnel.name + "\"");
+				nameUniqueness.Add(tunnel.name.ToLower());
+
+				if (string.IsNullOrWhiteSpace(tunnel.publicKey))
+					tunnel.publicKey = null; // A tunnel without a key can't be connected to, but it is allowed to exist (e.g. while being set up).
+				else
+				{
+					tunnel.publicKey = tunnel.publicKey.Trim();
+					try
+					{
+						Tunnel.TunnelProtocol.ParsePublicKey(tunnel.publicKey, out byte[] x, out byte[] y);
+					}
+					catch (Exception ex)
+					{
+						throw new Exception("Tunnel \"" + tunnel.name + "\" has an invalid public key.", ex);
+					}
+					if (publicKeyUniqueness.Contains(tunnel.publicKey))
+						throw new Exception("Tunnel \"" + tunnel.name + "\" has the same key as another tunnel.  Each tunnel must have its own key.");
+					publicKeyUniqueness.Add(tunnel.publicKey);
+				}
+
+				tunnel.connectionCount = tunnel.connectionCount.Clamp(1, 32);
+			}
+
+			nameUniqueness.Clear();
 
 			// Validate Entrypoints
 			foreach (Entrypoint entrypoint in s.entrypoints)
@@ -472,7 +545,7 @@ namespace WebProxy
 				for (int i = 0; i < exitpoint.plugins.Length; i++)
 					exitpoint.plugins[i] = exitpoint.plugins[i].Trim();
 
-				if (exitpoint.type == ExitpointType.AdminConsole || exitpoint.type == ExitpointType.WebProxy)
+				if (exitpoint.type == ExitpointType.AdminConsole || exitpoint.type == ExitpointType.WebProxy || exitpoint.type == ExitpointType.TunnelServer)
 				{
 					if (exitpoint.autoCertificate && string.IsNullOrWhiteSpace(s.acmeAccountEmail))
 						throw new Exception("Exitpoint \"" + exitpoint.name + "\" is not allowed to use automatic certificate management because the LetsEncrypt Account Email field is not assigned in Global Settings.");
@@ -501,6 +574,22 @@ namespace WebProxy
 				{
 					if (exitpoint.destinationOrigin == null || !Uri.TryCreate(exitpoint.destinationOrigin, UriKind.Absolute, out Uri ignored))
 						throw new Exception("Exitpoint \"" + exitpoint.name + "\" has invalid Destination Origin.");
+
+					exitpoint.destinationTunnel = ValidateTunnelReference(s, exitpoint, exitpoint.destinationTunnel);
+
+					if (exitpoint.failoverDestinations != null)
+					{
+						exitpoint.failoverDestinations.RemoveAll(d => d == null || string.IsNullOrWhiteSpace(d.origin));
+						foreach (ExitpointDestination d in exitpoint.failoverDestinations)
+						{
+							d.origin = d.origin.Trim();
+							if (!Uri.TryCreate(d.origin, UriKind.Absolute, out Uri failoverUri) || (failoverUri.Scheme != "http" && failoverUri.Scheme != "https"))
+								throw new Exception("Exitpoint \"" + exitpoint.name + "\" has an invalid failover destination origin: \"" + d.origin + "\".  Origins must begin with http:// or https://.");
+							d.tunnel = ValidateTunnelReference(s, exitpoint, d.tunnel);
+						}
+						if (exitpoint.failoverDestinations.Count == 0)
+							exitpoint.failoverDestinations = null;
+					}
 
 					if (!string.IsNullOrEmpty(exitpoint.destinationHostHeader) && !Uri.TryCreate("http://" + exitpoint.destinationHostHeader + ":80/", UriKind.Absolute, out Uri ignored2))
 						throw new Exception("Exitpoint \"" + exitpoint.name + "\" has invalid Destination Host Header.");

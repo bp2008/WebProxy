@@ -58,6 +58,36 @@ namespace WebProxy
 		/// [8-10000] The maximum number of connections this server will process simultaneously.
 		/// </summary>
 		public int serverMaxConnectionCount = 1024;
+		/// <summary>
+		/// All tunnels currently configured.  A tunnel is served by a WebProxy Tunnel Client which connects to an Exitpoint of type <see cref="ExitpointType.TunnelServer"/>.
+		/// </summary>
+		public List<TunnelConfig> tunnels = new List<TunnelConfig>();
+
+		[ThreadStatic]
+		private static bool _isSerializingForFile;
+		/// <summary>
+		/// True while the current thread is serializing settings for storage in a file (see <see cref="SerializeForFile"/>).  Some objects serialize themselves in a way that older WebProxy versions can safely load when this is true.
+		/// </summary>
+		public static bool IsSerializingForFile => _isSerializingForFile;
+		/// <summary>
+		/// Serializes the settings object to JSON in the format used for the settings file, which older versions of WebProxy are able to load.
+		/// </summary>
+		/// <param name="obj">Settings object to serialize.</param>
+		/// <param name="formatting">JSON formatting.</param>
+		/// <returns></returns>
+		public static string SerializeForFile(object obj, Newtonsoft.Json.Formatting formatting = Newtonsoft.Json.Formatting.Indented)
+		{
+			bool previous = _isSerializingForFile;
+			_isSerializingForFile = true;
+			try
+			{
+				return Newtonsoft.Json.JsonConvert.SerializeObject(obj, formatting);
+			}
+			finally
+			{
+				_isSerializingForFile = previous;
+			}
+		}
 
 		protected override SerializableObjectJson DeserializeFromJson(string str)
 		{
@@ -66,7 +96,7 @@ namespace WebProxy
 
 		protected override string SerializeToJson(object obj)
 		{
-			return Newtonsoft.Json.JsonConvert.SerializeObject(obj, Newtonsoft.Json.Formatting.Indented);
+			return SerializeForFile(obj, Newtonsoft.Json.Formatting.Indented);
 		}
 
 		/// <summary>
