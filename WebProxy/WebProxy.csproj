@@ -5,8 +5,8 @@
 		<GenerateAssemblyInfo>true</GenerateAssemblyInfo>
 		<Nullable>disable</Nullable>
 		<RootNamespace>WebProxy</RootNamespace>
-		<FileVersion>2.2.0</FileVersion>
-		<AssemblyVersion>2.2.0</AssemblyVersion>
+		<FileVersion>2.3.0</FileVersion>
+		<AssemblyVersion>2.3.0</AssemblyVersion>
 		<NeutralLanguage>en-US</NeutralLanguage>
 		<PackageId>$(AssemblyName)</PackageId>
 	</PropertyGroup>
